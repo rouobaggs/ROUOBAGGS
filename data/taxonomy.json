@@ -1,0 +1,69 @@
+{
+  "categories": [
+    {
+      "name": "Tote Bags",
+      "slug": "tote-bags",
+      "active": true,
+      "createdAt": "2025-12-31T18:30:00.000Z"
+    },
+    {
+      "name": "Sling Bags",
+      "slug": "sling-bags",
+      "active": true,
+      "createdAt": "2026-01-01T18:30:00.000Z"
+    },
+    {
+      "name": "Handbags",
+      "slug": "handbags",
+      "active": true,
+      "createdAt": "2026-01-02T18:30:00.000Z"
+    },
+    {
+      "name": "Shoulder Bags",
+      "slug": "shoulder-bags",
+      "active": true,
+      "createdAt": "2026-01-03T18:30:00.000Z"
+    },
+    {
+      "name": "Clutches",
+      "slug": "clutches",
+      "active": true,
+      "createdAt": "2026-01-04T18:30:00.000Z"
+    },
+    {
+      "name": "Wallets",
+      "slug": "wallets",
+      "active": true,
+      "createdAt": "2026-01-05T18:30:00.000Z"
+    },
+    {
+      "name": "small  purses",
+      "slug": "small-purses",
+      "active": true,
+      "createdAt": "2026-12-20T12:14:30.390Z",
+      "order": 6,
+      "parent": null,
+      "image": "https://ddxhelaofkjiweaemgqn.supabase.co/storage/v1/object/public/rouo-images/categories/1797768902734-ea8d64b9.png"
+    }
+  ],
+  "collections": [
+    {
+      "name": "Entry",
+      "slug": "entry",
+      "active": true,
+      "createdAt": "2025-12-31T18:30:00.000Z"
+    },
+    {
+      "name": "Signature",
+      "slug": "signature",
+      "active": true,
+      "createdAt": "2026-01-01T18:30:00.000Z"
+    },
+    {
+      "name": "Premium",
+      "slug": "premium",
+      "active": true,
+      "createdAt": "2026-01-02T18:30:00.000Z"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+[
+  {
+    "id": "CPN-MXVTHRSB6A41",
+    "code": "CHRISTMAS2026",
+    "description": "Christmas coupon",
+    "type": "PERCENT",
+    "value": 30,
+    "minOrder": 0,
+    "maxDiscount": null,
+    "expiresAt": "2026-12-30T18:29:59.000Z",
+    "usageLimit": 0,
+    "used": 0,
+    "active": true,
+    "createdAt": "2026-12-20T12:23:36.683Z"
+  }
+]

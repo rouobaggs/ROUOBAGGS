@@ -1,0 +1,38 @@
+{
+  "announcement": "COMPLIMENTARY SHIPPING ON ORDERS ABOVE ₹2,500 · EASY 7-DAY RETURNS",
+  "banners": [
+    {
+      "id": "BNR-HERO",
+      "title": "Carry your style.",
+      "subtitle": "Modern silhouettes, thoughtfully crafted for every beautiful chapter.",
+      "image": "",
+      "href": "/shop",
+      "active": true
+    }
+  ],
+  "about": "ROUO creates modern handbags with considered shapes, expressive details and everyday ease. Our collections are designed to become part of your personal story.",
+  "contact": {
+    "email": "hello@rouo.com",
+    "phone": "",
+    "address": "",
+    "hours": "Monday to Saturday, 10am – 6pm IST"
+  },
+  "footer": {
+    "tagline": "Thoughtfully designed handbags for your everyday stories.",
+    "instagram": "https://instagram.com"
+  },
+  "payments": {
+    "gatewayEnabled": true,
+    "codEnabled": false,
+    "commissionPercent": 2,
+    "refundWindowDays": 7
+  },
+  "imageSearch": {
+    "enabled": true,
+    "threshold": 0.5,
+    "maxUploadMb": 8,
+    "dailyLimit": 500
+  },
+  "featured": [],
+  "updatedAt": "2026-12-13T14:04:00.014Z"
+}

@@ -61,20 +61,20 @@ type Report = {
 };
 
 const FAILURE_TEXT: Record<string, string> = {
-  billing: "Google rejected the request because billing is not enabled on the Gemini project.",
-  auth: "The Gemini key was rejected. Check that the key is valid and unrestricted for this API.",
-  missing_key: "No GEMINI_API_KEY is set on the server.",
-  index_unavailable: "The product index could not be built (photos unreachable or embedding failed).",
+  billing: "Legacy Gemini billing failure from before the local engine was installed.",
+  auth: "Legacy Gemini key failure from before the local engine was installed.",
+  missing_key: "Legacy Gemini key failure from before the local engine was installed.",
+  index_unavailable: "The product index could not be built (a product photo was unreachable or could not be decoded).",
   limit: "The daily search limit was reached.",
   disabled: "A customer tried while the feature was paused.",
   too_large: "The uploaded photo exceeded the size limit.",
   invalid_upload: "The upload body could not be parsed.",
   no_file: "The request had no image field.",
   empty_file: "An empty file was uploaded.",
-  format: "A file that was not JPG or PNG was uploaded.",
-  bad_image: "A product photo could not be fetched while indexing.",
-  timeout: "Google did not answer in time.",
-  network: "The request to Google failed at the network level.",
+  format: "A file that was not JPG, PNG or WebP was uploaded.",
+  bad_image: "A product photo could not be fetched or decoded while indexing.",
+  timeout: "The request timed out.",
+  network: "The request failed at the network level.",
   unknown: "An unclassified failure. Open the log time to reproduce it.",
 };
 
@@ -114,7 +114,7 @@ export default function ImageSearch() {
   const maxDaily = Math.max(...(analytics?.daily || []).map(day => day.searches), 1);
 
   async function rebuild(force: boolean) {
-    if (!window.confirm(force ? "Re-embed every product photo with Gemini? This uses your API quota." : "Embed product photos that are new or changed?")) return;
+    if (!window.confirm(force ? "Re-index every product photo? Nothing leaves this server and no API credits are used." : "Index product photos that are new or changed?")) return;
     setBusy(true);
     setNotice("");
     setReport(null);
@@ -122,11 +122,11 @@ export default function ImageSearch() {
       const result = await api<{ report: Report }>("/api/admin/search", { method: "POST", json: { force, max: 24 } });
       setReport(result.report);
       setNotice(
-        result.report.fatal === "billing"
-          ? "Google rejected the request: the Gemini API free tier is not available for this project. Enable billing on the key's project, then rebuild."
-          : result.report.embedded
-            ? `${result.report.embedded} photo${result.report.embedded === 1 ? "" : "s"} embedded. ${result.report.indexed} of ${result.report.total} products are searchable.`
-            : "Nothing to embed. Every current product photo is already indexed.",
+        result.report.embedded
+          ? `${result.report.embedded} photo${result.report.embedded === 1 ? "" : "s"} indexed. ${result.report.indexed} of ${result.report.total} products are searchable.`
+          : result.report.failed.length
+            ? `Nothing new could be indexed. ${result.report.failed[0].name}: ${result.report.failed[0].error}`
+            : "Nothing to do. Every current product photo is already indexed.",
       );
       await reload();
     } catch (cause) {
@@ -171,8 +171,8 @@ export default function ImageSearch() {
     <>
       <div className="adm-page-head">
         <p className="adm-page-desc" style={{ margin: 0 }}>
-          Every customer search is logged here, including rejected uploads and Google errors. Matching uses the
-          configured threshold against the Gemini image index.
+          Every customer search is logged here, including rejected uploads. Matching runs locally on this server
+          against the visual index — no Gemini or other paid AI credits are used.
         </p>
         <div className="adm-page-actions">
           <button type="button" className="adm-btn ghost" onClick={() => void reload()} disabled={loading}>
@@ -209,7 +209,7 @@ export default function ImageSearch() {
           }
         >
           <div className="adm-inline" style={{ marginBottom: 10 }}>
-            <Badge tone={data?.configured ? "good" : "bad"}>{data?.configured ? "Gemini key detected" : "No Gemini key"}</Badge>
+            <Badge tone="good">Local engine · zero AI credits</Badge>
             <Badge tone={index?.pending ? "warn" : "good"}>{index?.pending ? `${index.pending} pending` : "Fully indexed"}</Badge>
             <span className="adm-mini">{index?.updatedAt ? `Updated ${timeAgo(index.updatedAt)}` : "Never built"}</span>
           </div>
@@ -217,8 +217,8 @@ export default function ImageSearch() {
             <div className="adm-bar-fill" style={{ width: `${Math.max(2, indexedRatio)}%` }} />
           </div>
           <p className="adm-hint" style={{ marginTop: 8 }}>
-            {index?.indexed || 0} of {index?.total || 0} products have a current embedding. Photos are re-embedded only
-            when they change.
+            {index?.indexed || 0} of {index?.total || 0} products have a current visual descriptor. Photos are
+            re-indexed only when they change.
           </p>
           {report ? (
             <div className="adm-note" style={{ marginTop: 10 }}>
@@ -235,8 +235,8 @@ export default function ImageSearch() {
             </div>
           ) : null}
           <p className="adm-hint" style={{ marginTop: 8 }}>
-            Building the index calls the Gemini embedding API. That requires billing to be enabled on the key&apos;s
-            Google project.
+            Indexing downloads each product photo once and computes colour, shape and structure descriptors on this
+            server. Customer photos get the same treatment; nothing is sent to a third-party AI service.
           </p>
         </Card>
 

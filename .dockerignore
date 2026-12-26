@@ -1,0 +1,24 @@
+node_modules
+.next
+.git
+.gitignore
+.vercel
+.env
+.env.*
+!.env.example
+npm-debug.log*
+*.tsbuildinfo
+next-env.d.ts
+coverage
+out
+build
+
+# Never bake runtime state or secrets into an image.
+data/users.json
+data/sessions.json
+data/logins.json
+data/activity.json
+data/orders.json
+data/messages.json
+data/search-logs.json
+data/visual-index.json

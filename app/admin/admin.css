@@ -1716,3 +1716,210 @@
   padding-top: 8px;
   font-weight: 700;
 }
+
+/* ---------- sale banner editor ---------- */
+
+.adm-sb-editor code,
+.adm-hint code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--a-rose-deep);
+  background: #f6ece4;
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+
+.adm-sb-status {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  text-align: right;
+  line-height: 1.5;
+}
+
+.adm-sb-publish {
+  gap: 10px 12px;
+}
+
+.adm-sb-publish-hint {
+  flex: 1 1 220px;
+  min-width: 0;
+  line-height: 1.55;
+}
+
+.adm-sb-dirty {
+  font-size: 9.5px;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  font-weight: 700;
+  color: var(--a-amber);
+  white-space: nowrap;
+}
+
+.adm-sb-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.04fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.adm-sb-preview-card {
+  position: sticky;
+  top: 86px;
+}
+
+/* A small page mock: the real storefront strip sits flush inside a rounded
+   frame, so the admin sees the exact colours, type and spacing. */
+.adm-sb-preview {
+  position: relative;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--a-line);
+  background: var(--a-shell);
+  transition: opacity 0.2s ease, filter 0.2s ease;
+}
+
+.adm-sb-preview.is-generating {
+  opacity: 0.55;
+  filter: saturate(0.65);
+}
+
+.adm-sb-preview .sale-banner {
+  margin: 0;
+  border-radius: 0;
+}
+
+.adm-sb-preview-note {
+  margin: 12px 0 0;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--a-muted);
+}
+
+.adm-sb-palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--a-line-soft);
+}
+
+.adm-sb-palette-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--a-muted);
+  white-space: nowrap;
+}
+
+.adm-sb-palette-chip i {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1px solid rgba(36, 27, 23, 0.18);
+  display: inline-block;
+}
+
+.adm-sb-palette-chip code {
+  background: transparent;
+  padding: 0;
+  color: var(--a-ink);
+  font-size: 10.5px;
+}
+
+.adm-sb-preview-card .adm-spinner {
+  width: 12px;
+  height: 12px;
+}
+
+@media (max-width: 1240px) {
+  .adm-sb-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .adm-sb-preview-card {
+    position: static;
+    order: -1;
+  }
+}
+
+@media (max-width: 720px) {
+  .adm-sb-status {
+    justify-content: flex-start;
+    text-align: left;
+  }
+
+  .adm-sb-publish .adm-right {
+    margin-left: 0;
+    width: 100%;
+    flex-wrap: nowrap;
+    justify-content: space-between;
+  }
+
+  .adm-sb-publish .adm-right .adm-btn {
+    flex: 1;
+    justify-content: center;
+  }
+}
+
+/* Brand logo preview (Content → Brand & logo) */
+
+.adm-logo-preview {
+  margin-top: 16px;
+}
+
+.adm-logo-preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 8px;
+  height: 76px;
+  padding: 0 22px;
+  border: 1px solid var(--a-line);
+  border-radius: 12px;
+  background: #fffdfb;
+  box-shadow: 0 14px 28px -24px rgba(36, 27, 23, 0.45);
+}
+
+.adm-logo-preview-bar img {
+  display: block;
+  width: auto;
+  max-width: 190px;
+  height: 40px;
+  object-fit: contain;
+  object-position: left center;
+}
+
+.adm-logo-wordmark {
+  font-family: var(--a-serif);
+  font-size: 26px;
+  line-height: 1;
+  letter-spacing: 6px;
+  color: var(--a-ink);
+}
+
+.adm-logo-preview-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.adm-logo-preview-links i {
+  display: block;
+  width: 34px;
+  height: 6px;
+  border-radius: 999px;
+  background: #e9dcd2;
+}
+
+.adm-logo-preview-links i:last-child {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--a-ink);
+}

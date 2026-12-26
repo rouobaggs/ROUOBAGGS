@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import "./rouo.css";
+import StorefrontChat from "@/components/StorefrontChat";
 import { ShopStoreProvider } from "@/lib/shop-store";
 import { getCatalogue, getTaxonomy } from "@/lib/server-data";
 import { readFounder } from "@/lib/founder-server";
@@ -23,11 +25,24 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   // Only storefront-safe copy is sent to the browser.
   const storefrontSettings = {
     announcement: settings.announcement,
+    logo: settings.logo,
     banners: settings.banners,
+    sideBanners: settings.sideBanners,
+    instagram: settings.instagram,
+    saleBanner: settings.saleBanner,
     about: settings.about,
     contact: settings.contact,
     footer: settings.footer,
     featured: settings.featured,
   };
-  return <html lang="en"><body><ShopStoreProvider initialProducts={products} initialTaxonomy={taxonomy} initialFounder={founder} initialSettings={storefrontSettings}>{children}</ShopStoreProvider></body></html>;
+  return (
+    <html lang="en" data-scroll-behavior="smooth" suppressHydrationWarning>
+      <body>
+        <ShopStoreProvider initialProducts={products} initialTaxonomy={taxonomy} initialFounder={founder} initialSettings={storefrontSettings}>
+          {children}
+          <StorefrontChat />
+        </ShopStoreProvider>
+      </body>
+    </html>
+  );
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import ImageUploader from "@/components/admin/ImageUploader";
 import {
   Badge,
   Card,
@@ -52,7 +53,6 @@ export default function Categories() {
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState("");
   const [notice, setNotice] = useState("");
-  const [uploading, setUploading] = useState(false);
 
   const list = kind === "category" ? data?.categories || [] : data?.collections || [];
   const roots = useMemo(() => list.filter(item => !item.parent), [list]);
@@ -98,23 +98,6 @@ export default function Categories() {
     });
     setFormError("");
     setOpen(true);
-  }
-
-  async function uploadImage(file: File) {
-    setUploading(true);
-    setFormError("");
-    try {
-      const body = new FormData();
-      body.append("file", file);
-      body.append("folder", "categories");
-      const result = await api<{ url: string }>("/api/admin/uploads", { method: "POST", body });
-      setForm(prev => ({ ...prev, image: result.url }));
-      setNotice("Image uploaded. Save the item to keep it.");
-    } catch (cause) {
-      setFormError(errorText(cause));
-    } finally {
-      setUploading(false);
-    }
   }
 
   async function save() {
@@ -359,33 +342,23 @@ export default function Categories() {
               </select>
             </Field>
           ) : null}
-          <Field label="Image" span hint="Upload a JPG, PNG or WebP up to 5 MB, or paste an image URL. Shown on the homepage tile for this item.">
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <input
-                className="adm-input"
-                style={{ flex: "1 1 220px" }}
-                value={form.image}
-                onChange={event => setForm({ ...form, image: event.target.value })}
-                placeholder="https://…"
-              />
-              <label
-                className="adm-btn"
-                style={{ cursor: uploading ? "wait" : "pointer", margin: 0, opacity: uploading ? 0.6 : 1 }}
-              >
-                {uploading ? "Uploading…" : "Upload image"}
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  disabled={uploading}
-                  style={{ display: "none" }}
-                  onChange={event => {
-                    const file = event.target.files?.[0];
-                    event.target.value = "";
-                    if (file) void uploadImage(file);
-                  }}
-                />
-              </label>
-            </div>
+          <Field
+            label="Image"
+            span
+            hint={`Upload from this device; it is compressed to WebP and shown on the homepage ${kind} tile and in navigation.`}
+          >
+            <ImageUploader
+              value={form.image ? [form.image] : []}
+              onChange={next => setForm(previous => ({ ...previous, image: next[0] || "" }))}
+              folder="categories"
+              maxFiles={1}
+              label={kind === "category" ? "category image" : "collection image"}
+              primaryLabel="Cover"
+              notify={(message, tone) => {
+                if (tone === "error") setFormError(message);
+                else setNotice(message);
+              }}
+            />
           </Field>
           <Field label="Description" span>
             <textarea

@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { readJson, withLock, writeJson } from "@/lib/server-store";
+import { DEFAULT_SALE_BANNER, normalizeSaleBanner } from "@/lib/sale-banner";
 import type {
   ActivityEntry,
   Coupon,
@@ -14,6 +15,14 @@ export const uid = (prefix: string) =>
 
 export const DEFAULT_SETTINGS: SiteSettings = {
   announcement: "COMPLIMENTARY SHIPPING ON ORDERS ABOVE ₹2,500 · EASY 7-DAY RETURNS",
+  logo: "",
+  sideBanners: [],
+  instagram: {
+    title: "The ROUO edit",
+    handle: "@rouo",
+    caption: "Styling notes, new arrivals and everyday inspiration.",
+    images: [],
+  },
   banners: [
     {
       id: "BNR-HERO",
@@ -24,6 +33,7 @@ export const DEFAULT_SETTINGS: SiteSettings = {
       active: true,
     },
   ],
+  saleBanner: DEFAULT_SALE_BANNER,
   about:
     "ROUO creates modern handbags with considered shapes, expressive details and everyday ease. Our collections are designed to become part of your personal story.",
   contact: {
@@ -48,7 +58,16 @@ export async function readSettings(): Promise<SiteSettings> {
   return {
     ...DEFAULT_SETTINGS,
     ...stored,
+    logo: typeof stored.logo === "string" ? stored.logo : "",
     banners: Array.isArray(stored.banners) && stored.banners.length ? stored.banners : DEFAULT_SETTINGS.banners,
+    sideBanners: Array.isArray(stored.sideBanners) ? stored.sideBanners : [],
+    instagram: {
+      ...DEFAULT_SETTINGS.instagram,
+      ...(stored.instagram && typeof stored.instagram === "object" ? stored.instagram : {}),
+      images: Array.isArray(stored.instagram?.images) ? stored.instagram.images.filter(Boolean) : [],
+    },
+    // Missing in older settings files: starts hidden until an admin publishes it.
+    saleBanner: normalizeSaleBanner(stored.saleBanner || DEFAULT_SALE_BANNER),
     contact: { ...DEFAULT_SETTINGS.contact, ...(stored.contact || {}) },
     footer: { ...DEFAULT_SETTINGS.footer, ...(stored.footer || {}) },
     payments: { ...DEFAULT_SETTINGS.payments, ...(stored.payments || {}) },

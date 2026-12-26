@@ -2,12 +2,16 @@
   "name": "bagbuss",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=20.9.0"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "create-admin": "node scripts/create-admin.mjs"
+    "create-admin": "node scripts/create-admin.mjs",
+    "vision:model": "node scripts/fetch-yolo-model.mjs"
   },
   "dependencies": {
     "@prisma/client": "^7.10.1",
@@ -17,7 +21,8 @@
     "razorpay": "^2.9.8",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",

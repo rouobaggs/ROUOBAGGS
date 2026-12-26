@@ -5,6 +5,7 @@ import { logActivity } from "@/lib/admin/store";
 import { readTaxonomy } from "@/lib/taxonomy";
 import { slugify, withLock } from "@/lib/server-store";
 import { uniqueProducts } from "@/lib/filter-products";
+import { deleteStoragePaths, storagePathFromUrl } from "@/lib/storage";
 import type { Product, ProductVariant } from "@/lib/catalog";
 
 export const runtime = "nodejs";
@@ -186,9 +187,22 @@ export async function DELETE(request: Request) {
     const next = uniqueProducts(products.filter(entry => entry.id !== id));
     await writeAllProducts(next);
     await logActivity(admin.email, "Deleted product", `${product.name} (${product.sku})`);
-    return { success: true, products: next };
+    return {
+      success: true,
+      products: next,
+      // Photos uploaded from the admin panel live under products/{id}/. External
+      // links (Unsplash etc.) are not in our bucket and are left untouched.
+      storagePaths: [...new Set([product.image, ...(product.images || []), ...(product.variants || []).map(variant => variant.image || "")])]
+        .map(url => storagePathFromUrl(url))
+        .filter((path): path is string => Boolean(path)),
+    };
   });
 
   if ("error" in result) return NextResponse.json({ error: result.error }, { status: result.status });
-  return NextResponse.json(result);
+  const { storagePaths, ...payload } = result;
+  const cleanup = storagePaths.length ? await deleteStoragePaths(storagePaths) : { deleted: [], failed: [] };
+  if (cleanup.failed.length) {
+    await logActivity(admin.email, "Storage cleanup incomplete", `${cleanup.failed.length} image(s) for deleted product`).catch(() => undefined);
+  }
+  return NextResponse.json({ ...payload, storageDeleted: cleanup.deleted.length, storageFailed: cleanup.failed.length });
 }

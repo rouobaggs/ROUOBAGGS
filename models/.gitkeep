@@ -1,0 +1,3 @@
+# Optional YOLO detector weights live here (models/yolov8n.onnx).
+# Fetch with `npm run vision:model`. The file is git-ignored; visual search
+# works without it by matching on the full photo.

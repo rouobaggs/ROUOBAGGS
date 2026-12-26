@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import type { Product } from "@/lib/catalog";
 import type { Taxonomy } from "@/lib/taxonomy";
+import ImageUploader from "@/components/admin/ImageUploader";
 import {
   Badge,
   Card,
@@ -162,6 +163,18 @@ export default function Products() {
 
   const set = <K extends keyof Form>(key: K, value: Form[K]) =>
     setForm(current => ({ ...current, [key]: value }));
+
+  // The uploader works on one ordered list; the form still stores the primary
+  // image in `image` and the rest in `images` (one per line) for the product API.
+  const gallery = useMemo(() => {
+    const rest = form.images.split("\n").map(line => line.trim()).filter(Boolean);
+    return [...new Set([form.image, ...rest].filter(Boolean))];
+  }, [form.image, form.images]);
+
+  const setGallery = (next: string[]) =>
+    setForm(current => ({ ...current, image: next[0] || "", images: next.slice(1).join("\n") }));
+
+  const notify = (message: string, kind: "ok" | "error" = "ok") => setNotice(kind === "error" ? `Upload error: ${message}` : message);
 
   async function save() {
     setBusy(true);
@@ -489,11 +502,12 @@ export default function Products() {
           <Field label="Strap">
             <input className="adm-input" value={form.strap} onChange={event => set("strap", event.target.value)} />
           </Field>
-          <Field label="Main image URL" span>
-            <input className="adm-input" value={form.image} onChange={event => set("image", event.target.value)} placeholder="https://…" />
-          </Field>
-          <Field label="More image URLs" hint="One per line. They appear in the product gallery." span>
-            <textarea className="adm-textarea" value={form.images} onChange={event => set("images", event.target.value)} style={{ minHeight: 64 }} />
+          <Field
+            label="Product photos"
+            hint="Upload from this device. The first photo is the cover; the rest appear in the product gallery, in order."
+            span
+          >
+            <ImageUploader value={gallery} onChange={setGallery} productId={form.id} notify={notify} />
           </Field>
           <Field label="Description" span>
             <textarea className="adm-textarea" value={form.description} onChange={event => set("description", event.target.value)} />

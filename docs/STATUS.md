@@ -1,6 +1,46 @@
 # ROUO build status
 
-Last updated: 13 December 2026
+Last updated: 23 December 2026
+
+## Round 4 - local visual search, device uploads, ROUO Assistant, payments/shipping hardening, compliance, deployment
+
+This round supersedes the Round 2 "Gemini image search" notes and the Remaining blockers section below where they conflict (image search no longer uses Gemini; there is no `owner@rouo.test` account in the repo; `lib/embeddings.ts` was rewritten). See `README.md` for the current, authoritative documentation.
+
+**What was built**
+
+| Area | What changed | Where |
+| --- | --- | --- |
+| Local visual search (zero AI credits) | YOLO (ONNX, optional) bag crop, then a 347-value local descriptor (HSV histograms, 4×4 colour grid, 16×16 thumbnail, edge structure, aspect ratio) compared with a cached catalogue index. No Gemini or paid vision service is called. Model id `rouo-local-visual-v1` invalidates the old Gemini index automatically. | `lib/embeddings.ts`, `lib/visual-index.ts`, `lib/vision/detect.ts`, `app/api/visual-search/route.ts`, `app/api/visual-index/route.ts`, `app/search/page.tsx` |
+| Admin device image upload | Drag-and-drop / browse uploader with WebP conversion in the browser, progress, reorder, primary selector, remove (deletes the stored object), and a URL fallback under "Advanced". Server verifies magic bytes, 5 MB cap, writes to Supabase Storage `products/{productId}/…` (`products/drafts/…` before save). | `components/admin/ImageUploader.tsx`, `lib/storage.ts`, `app/api/admin/uploads/route.ts`, `components/admin/Products.tsx`, `app/api/admin/products/route.ts`, `app/rouo.css` |
+| ROUO Assistant | Floating collapsible chat widget (quick prompts, typing indicator, inline product cards with Add to Cart, outfit photo attach) and `POST /api/chat` grounded on the live catalogue with strict guardrails. Without `GEMINI_API_KEY` it answers offline from the catalogue and says so. | `components/StorefrontChat.tsx`, `app/api/chat/route.ts`, `lib/chat.ts`, `lib/gemini.ts`, `app/layout.tsx` |
+| UI polish | Toasts on add-to-cart / wishlist, neutral ROUO placeholder when a product has no photo, hover/focus micro-interactions, skeletons, reduced-motion support, footer policy links. | `lib/shop-store.tsx`, `components/Storefront.tsx`, `app/rouo.css` |
+| Razorpay hardening | Shared locked order store (`data/orders.json`), server-side totals/coupon re-check, HMAC verify, idempotent `markOrderPaid` (stock + coupon counted once across verify and webhook), webhook `payment.captured` / `order.paid` / `payment.failed` with amount-mismatch guard; a paid order is never downgraded. | `lib/orders.ts`, `app/api/payment/order|verify|webhook/route.ts`, `app/api/orders/route.ts` |
+| Shiprocket | Token cache (24 h, refresh on 401), check-pincode (flagged demo estimate when unconfigured), create-order (admin, PAID orders only, idempotent, stored as PENDING/MOCK without credentials), track, webhook (HMAC or body token). Rewritten tracking page. | `lib/shiprocket.ts`, `app/api/shipping/**`, `app/tracking/page.tsx` |
+| Compliance pages | `/privacy-policy`, `/terms-and-conditions`, `/refund-policy`, `/shipping-policy`, `/contact` (shared server-rendered layout reading contact details from settings); `/privacy`, `/terms`, `/shipping` redirect to the new URLs. Copy dated 23 December 2026 — needs legal review. | `components/PolicyPage.tsx`, `app/*-policy/page.tsx`, `app/privacy|terms|shipping/page.tsx` |
+| Deployment | `output: "standalone"`, `serverExternalPackages`, `outputFileTracingIncludes`; CORS via Next 16 `proxy.ts`; `/health`; `vercel.json`, `render.yaml`, `Dockerfile`, `.dockerignore`, `Procfile`; `.env.example` rewritten; SQL migration with Storage bucket/policies and target PostgreSQL schema + RLS; optional YOLO fetch script. | `next.config.ts`, `proxy.ts`, `app/health/route.ts`, `vercel.json`, `render.yaml`, `Dockerfile`, `.dockerignore`, `Procfile`, `.env.example`, `supabase/migrations/0001_init.sql`, `scripts/fetch-yolo-model.mjs` |
+
+**Verification (23 December 2026, production build on Node 26.3.0)**
+
+- `npx tsc --noEmit` → exit 0. `npm run build` → exit 0, all routes listed, standalone server emitted.
+- HTTP smoke tests (unconfigured services): 19/19 passed — `/health`, `/`, `/shop`, `/search`, `/tracking`, policy pages and legacy redirects, footer links, `/admin` → `/login?portal=admin`, `/api/chat` offline answer + 400 validation, admin uploads 401 without session, shipping create-order 401 without session, check-pincode demo estimate + 400, tracking 404, orders lookup 404/list 401, payment routes 503 without keys, webhook 503, CORS preflight, visual-search 400 on missing file.
+- Visual search live tests: 6/6 passed — a catalogue photo returns itself as the top match with score 1.0 (12 products indexed); a blank synthetic image returns 0 matches; a text file is rejected 415; CORS allows `https://rouo.vercel.app` and `https://*.vercel.app`, refuses `https://evil.example`. A bug was found and fixed here: the descriptor was 348 numbers while `EMBEDDING_DIMENSIONS` said 346 (and the aspect-ratio index was off by one), so every cached vector was treated as stale and no matches were returned. Constants are now derived from block sizes (347 values).
+- Payment/webhook/admin/shipping integration tests with temporary dummy Razorpay keys, a temporary test admin and three seeded orders: 18/18 passed — bad verify signature 400; valid HMAC marks PAID, stock 18→17, coupon `used` 0→1; verify replay `alreadyPaid` with no double effects; webhook bad/missing signature 401; `payment.captured` replay is a no-op; amount mismatch does not mark paid; `payment.failed` marks FAILED once and never downgrades a PAID order; unknown order verify 404; admin login; uploads 503 `storage_not_configured` when Supabase env is absent; admin search status 200; create-order for a PAID order stored as `MOCK`/pending, 409 for a failed order, 404 for unknown; public tracking returns shipment + pending tracking without customer fields; order lookup includes shipment; Shiprocket webhook 503 without token; logout invalidates the session. The `data/` directory was backed up before and restored byte-for-byte afterwards; the test admin, orders and env values are not in the repo.
+
+**Not verified here (needs credentials or a browser)**
+
+- No real Supabase, Gemini, Razorpay or Shiprocket credentials exist in this workspace, so no live calls to those services were made. All unconfigured paths were verified to degrade clearly.
+- `onnxruntime-node` and `models/yolov8n.onnx` are not installed; the detector reports `none (full-photo fallback)`.
+- No browser was attached: UI (chat widget, uploader, search page, policy layouts) was verified by build + HTTP/HTML/CSS checks only, not visually. Mobile and desktop appearance still need a visual pass.
+- Docker image was not built in this environment.
+
+**Gaps carried forward**
+
+- Persistence is still JSON files in `data/` (single instance). Vercel's filesystem is ephemeral, so run the API on Render with a persistent disk or move to PostgreSQL using the migration before taking live orders there.
+- No admin button yet for "Create Shiprocket shipment" (route exists; call it from an admin session).
+- No email provider (password reset and order confirmation emails).
+- Optional YOLO model weights are fetched with `npm run vision:model`; verify the licence of whichever ONNX export you use.
+- Policy text is a solid starting point but must be reviewed by a lawyer; add registered business name, address and grievance officer.
+- `next start` prints a warning when `output: "standalone"` is set but serves the app and static assets correctly (checked: all `/_next/static` assets 200, CSS contains the new classes). The standalone server and Docker image use `node server.js`.
 
 ## Round 3 - full admin panel, 12 modules (77/77 live checks)
 

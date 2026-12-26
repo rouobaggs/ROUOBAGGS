@@ -399,7 +399,7 @@ export default function Overview({ onNavigate }: { onNavigate: (id: string) => v
 
         <Card
           title="AI image search"
-          subtitle={data.search.configured ? "Gemini key detected on the server" : "No Gemini key configured"}
+          subtitle="Local visual engine · no AI credits used"
           tools={
             <button type="button" className="adm-link" onClick={() => onNavigate("search")}>
               Open

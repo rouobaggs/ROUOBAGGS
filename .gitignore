@@ -43,6 +43,10 @@ yarn-error.log*
 /data/messages.json
 /data/search-logs.json
 
+# locally built visual index cache and optional YOLO detector weights
+/data/visual-index.json
+/models/*.onnx
+
 # vercel
 .vercel
 

@@ -1,8 +1,10 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { Banner, SiteSettings } from "@/lib/admin/types";
+import type { Banner, InstagramSettings, SiteSettings } from "@/lib/admin/types";
 import type { Founder } from "@/lib/founder";
+import ImageUploader from "@/components/admin/ImageUploader";
+import SaleBannerEditor from "@/components/admin/SaleBannerEditor";
 import {
   Badge,
   Card,
@@ -28,7 +30,8 @@ type ProductLite = {
 
 type CollectionItem = { name: string; slug: string; active: boolean; order?: number; count?: number };
 type Payload = { settings: SiteSettings; products: ProductLite[]; collections: CollectionItem[] };
-type Tab = "homepage" | "founder" | "about" | "footer" | "collections";
+type Tab = "homepage" | "side" | "sale" | "instagram" | "founder" | "about" | "footer" | "brand" | "collections";
+type Notify = (message: string, kind?: "ok" | "error") => void;
 
 // The loader owns fetching and the editor owns the form. The editor initialises
 // its state from props, so no effect has to copy server data into state, and a
@@ -67,7 +70,12 @@ function ContentEditor({
 }) {
   const [tab, setTab] = useState<Tab>("homepage");
   const [announcement, setAnnouncement] = useState(payload.settings.announcement);
+  const [logo, setLogo] = useState(payload.settings.logo || "");
   const [banners, setBanners] = useState<Banner[]>(payload.settings.banners);
+  const [sideBanners, setSideBanners] = useState<Banner[]>(payload.settings.sideBanners || []);
+  const [instagram, setInstagram] = useState<InstagramSettings>(
+    payload.settings.instagram || { title: "The ROUO edit", handle: "@rouo", caption: "", images: [] },
+  );
   const [featured, setFeatured] = useState<number[]>(payload.settings.featured || []);
   const [about, setAbout] = useState(payload.settings.about);
   const [contact, setContact] = useState(payload.settings.contact);
@@ -77,6 +85,11 @@ function ContentEditor({
   );
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [noticeKind, setNoticeKind] = useState<"ok" | "error">("ok");
+  const showNotice: Notify = (message, kind) => {
+    setNotice(message);
+    setNoticeKind(kind || (/failed|error|valid|must|maximum|at least|nothing|cannot|larger|only|up to/i.test(message) ? "error" : "ok"));
+  };
 
   const products = payload.products;
   const collections = useMemo(
@@ -88,10 +101,10 @@ function ContentEditor({
     setBusy(true);
     try {
       await api("/api/admin/content", { method: "PATCH", json: body });
-      setNotice(message);
+      showNotice(message, "ok");
       await onRefresh();
     } catch (cause) {
-      setNotice(errorText(cause));
+      showNotice(errorText(cause), "error");
     } finally {
       setBusy(false);
     }
@@ -101,10 +114,10 @@ function ContentEditor({
     setBusy(true);
     try {
       await api("/api/founder", { method: "PATCH", json: founder });
-      setNotice("Founder story saved. The homepage uses it immediately.");
+      showNotice("Founder story saved. The homepage uses it immediately.", "ok");
       await onRefresh();
     } catch (cause) {
-      setNotice(errorText(cause));
+      showNotice(errorText(cause), "error");
     } finally {
       setBusy(false);
     }
@@ -115,11 +128,32 @@ function ContentEditor({
   }
 
   function addBanner() {
-    if (banners.length >= 10) return setNotice("Ten banners is the maximum.");
+    if (banners.length >= 10) return showNotice("Ten hero slides is the maximum. Remove one to add another.", "error");
     setBanners(current => [
       ...current,
       {
         id: `BNR-${Date.now().toString(36).toUpperCase()}`,
+        eyebrow: "",
+        title: "",
+        subtitle: "",
+        image: "",
+        href: "/shop",
+        active: true,
+      },
+    ]);
+  }
+
+  function patchSideBanner(index: number, patch: Partial<Banner>) {
+    setSideBanners(current => current.map((banner, i) => (i === index ? { ...banner, ...patch } : banner)));
+  }
+
+  function addSideBanner() {
+    if (sideBanners.length >= 6) return showNotice("Six side banners is the maximum. Remove one to add another.", "error");
+    setSideBanners(current => [
+      ...current,
+      {
+        id: `SIDE-${Date.now().toString(36).toUpperCase()}`,
+        eyebrow: "",
         title: "",
         subtitle: "",
         image: "",
@@ -156,8 +190,8 @@ function ContentEditor({
     <>
       <div className="adm-page-head">
         <p className="adm-page-desc" style={{ margin: 0 }}>
-          These fields are read by the live storefront: the announcement bar, hero banner, edit row, founder note,
-          about page, contact details and footer.
+          These fields are read by the live storefront: the announcement bar, hero banner, sale banner slot, edit row,
+          founder note, about page, contact details and footer.
         </p>
         <div className="adm-page-actions">
           <a className="adm-btn ghost" href="/" target="_blank" rel="noreferrer">
@@ -169,16 +203,20 @@ function ContentEditor({
         </div>
       </div>
 
-      {notice ? <Notice kind={/failed|error|valid|must|maximum|at least|nothing/i.test(notice) ? "error" : "ok"}>{notice}</Notice> : null}
+      {notice ? <Notice kind={noticeKind}>{notice}</Notice> : null}
 
       <div className="adm-toolbar">
         <div className="adm-tabs">
           {(
             [
-              ["homepage", "Homepage"],
+              ["homepage", "Hero & homepage"],
+              ["side", "Side banners"],
+              ["sale", "Sale Banner"],
+              ["instagram", "Instagram"],
               ["founder", "Founder"],
               ["about", "About & contact"],
               ["footer", "Footer"],
+              ["brand", "Brand & logo"],
               ["collections", "Collections"],
             ] as [Tab, string][]
           ).map(([value, label]) => (
@@ -203,11 +241,11 @@ function ContentEditor({
           </Card>
 
           <Card
-            title="Hero banners"
-            subtitle="The first active banner becomes the homepage hero"
+            title="Hero carousel"
+            subtitle="Every active slide with an uploaded image rotates in the full-bleed homepage hero. Upload three or more for the full slider."
             tools={
               <button type="button" className="adm-btn sm ghost" onClick={addBanner}>
-                <Icon name="plus" size={12} /> Add banner
+                <Icon name="plus" size={12} /> Add slide
               </button>
             }
           >
@@ -217,14 +255,14 @@ function ContentEditor({
                   <div className="adm-card-body" style={{ paddingTop: 14 }}>
                     <div className="adm-inline" style={{ marginBottom: 10 }}>
                       <Badge tone={banner.active ? "good" : "neutral"}>{banner.active ? "Active" : "Hidden"}</Badge>
-                      <span className="adm-mini">Banner {index + 1}</span>
+                      <span className="adm-mini">Slide {index + 1}</span>
                       <span className="adm-right">
                         <Toggle checked={banner.active} onChange={next => patchBanner(index, { active: next })} label="Show" />
                         <button
                           type="button"
                           className="adm-btn icon"
                           onClick={() => setBanners(current => current.filter((_, i) => i !== index))}
-                          aria-label="Remove banner"
+                          aria-label="Remove slide"
                           style={{ marginLeft: 8 }}
                         >
                           <Icon name="trash" size={13} />
@@ -232,6 +270,15 @@ function ContentEditor({
                       </span>
                     </div>
                     <div className="adm-form-grid">
+                      <Field label="Eyebrow" hint="Small label above the headline.">
+                        <input
+                          className="adm-input"
+                          value={banner.eyebrow || ""}
+                          onChange={event => patchBanner(index, { eyebrow: event.target.value })}
+                          placeholder="THE NEW COLLECTION"
+                          maxLength={60}
+                        />
+                      </Field>
                       <Field label="Title">
                         <input className="adm-input" value={banner.title} onChange={event => patchBanner(index, { title: event.target.value })} placeholder="Carry your style." />
                       </Field>
@@ -241,20 +288,34 @@ function ContentEditor({
                       <Field label="Subtitle" span>
                         <input className="adm-input" value={banner.subtitle} onChange={event => patchBanner(index, { subtitle: event.target.value })} />
                       </Field>
-                      <Field label="Image URL" span hint="Blank uses the bestseller photo.">
-                        <input className="adm-input" value={banner.image} onChange={event => patchBanner(index, { image: event.target.value })} />
+                      <Field
+                        label="Slide photo"
+                        span
+                        hint="Upload from this device. Landscape photos (1600px or wider) look best behind the headline."
+                      >
+                        <ImageUploader
+                          value={banner.image ? [banner.image] : []}
+                          onChange={next => patchBanner(index, { image: next[0] || "" })}
+                          folder="content"
+                          maxFiles={1}
+                          label="hero slide photo"
+                          primaryLabel="Slide"
+                          notify={showNotice}
+                        />
                       </Field>
-                    </div>
-                    <div className="adm-banner-preview" style={banner.image ? { backgroundImage: `url(${banner.image})` } : undefined}>
-                      {banner.title || "Banner preview"}
                     </div>
                   </div>
                 </div>
               ))}
             </div>
             <div style={{ marginTop: 12, textAlign: "right" }}>
-              <button type="button" className="adm-btn" disabled={busy} onClick={() => void save({ banners }, "Banners saved. The homepage hero is updated.")}>
-                Save banners
+              <button
+                type="button"
+                className="adm-btn"
+                disabled={busy}
+                onClick={() => void save({ banners }, "Hero carousel saved. The homepage slider is updated.")}
+              >
+                Save hero carousel
               </button>
             </div>
           </Card>
@@ -303,6 +364,157 @@ function ContentEditor({
         </div>
       ) : null}
 
+      {tab === "side" ? (
+        <Card
+          title="Main side banners"
+          subtitle="Editorial photo tiles shown below the category carousel. Leave empty to feature your collections automatically."
+          tools={
+            <button type="button" className="adm-btn sm ghost" onClick={addSideBanner}>
+              <Icon name="plus" size={12} /> Add banner
+            </button>
+          }
+        >
+          {sideBanners.length === 0 ? (
+            <p className="adm-hint" style={{ margin: "0 0 12px" }}>
+              No side banners yet. The homepage currently builds these tiles from your first two collections; add banners to
+              take full control of the photos and copy.
+            </p>
+          ) : null}
+          <div className="adm-stack">
+            {sideBanners.map((banner, index) => (
+              <div key={banner.id} className="adm-card" style={{ boxShadow: "none" }}>
+                <div className="adm-card-body" style={{ paddingTop: 14 }}>
+                  <div className="adm-inline" style={{ marginBottom: 10 }}>
+                    <Badge tone={banner.active ? "good" : "neutral"}>{banner.active ? "Active" : "Hidden"}</Badge>
+                    <span className="adm-mini">Side banner {index + 1}</span>
+                    <span className="adm-right">
+                      <Toggle checked={banner.active} onChange={next => patchSideBanner(index, { active: next })} label="Show" />
+                      <button
+                        type="button"
+                        className="adm-btn icon"
+                        onClick={() => setSideBanners(current => current.filter((_, i) => i !== index))}
+                        aria-label="Remove side banner"
+                        style={{ marginLeft: 8 }}
+                      >
+                        <Icon name="trash" size={13} />
+                      </button>
+                    </span>
+                  </div>
+                  <div className="adm-form-grid">
+                    <Field label="Eyebrow" hint="Small label above the title.">
+                      <input
+                        className="adm-input"
+                        value={banner.eyebrow || ""}
+                        onChange={event => patchSideBanner(index, { eyebrow: event.target.value })}
+                        placeholder="THE EVERYDAY EDIT"
+                        maxLength={60}
+                      />
+                    </Field>
+                    <Field label="Title">
+                      <input className="adm-input" value={banner.title} onChange={event => patchSideBanner(index, { title: event.target.value })} placeholder="Softly structured" />
+                    </Field>
+                    <Field label="Button link">
+                      <input className="adm-input" value={banner.href} onChange={event => patchSideBanner(index, { href: event.target.value })} placeholder="/shop?collection=Signature" />
+                    </Field>
+                    <Field label="Subtitle" span>
+                      <input className="adm-input" value={banner.subtitle} onChange={event => patchSideBanner(index, { subtitle: event.target.value })} />
+                    </Field>
+                    <Field label="Banner photo" span hint="Upload from this device. Two banners sit side by side; three or more wrap neatly.">
+                      <ImageUploader
+                        value={banner.image ? [banner.image] : []}
+                        onChange={next => patchSideBanner(index, { image: next[0] || "" })}
+                        folder="content"
+                        maxFiles={1}
+                        label="side banner photo"
+                        primaryLabel="Banner"
+                        notify={showNotice}
+                      />
+                    </Field>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div style={{ marginTop: 12, textAlign: "right" }}>
+            <button
+              type="button"
+              className="adm-btn"
+              disabled={busy}
+              onClick={() => void save({ sideBanners }, "Side banners saved. The homepage is updated.")}
+            >
+              Save side banners
+            </button>
+          </div>
+        </Card>
+      ) : null}
+
+      {tab === "instagram" ? (
+        <Card title="Instagram gallery" subtitle="The editorial photo grid on the homepage. With no photos uploaded, product photography fills the grid automatically.">
+          <div className="adm-form-grid">
+            <Field label="Section title">
+              <input
+                className="adm-input"
+                value={instagram.title}
+                onChange={event => setInstagram({ ...instagram, title: event.target.value })}
+                placeholder="The ROUO edit"
+                maxLength={80}
+              />
+            </Field>
+            <Field label="Handle" hint="Shown on the tiles and follow link.">
+              <input
+                className="adm-input"
+                value={instagram.handle}
+                onChange={event => setInstagram({ ...instagram, handle: event.target.value })}
+                placeholder="@rouo"
+                maxLength={40}
+              />
+            </Field>
+            <Field label="Caption" span>
+              <input
+                className="adm-input"
+                value={instagram.caption}
+                onChange={event => setInstagram({ ...instagram, caption: event.target.value })}
+                maxLength={220}
+              />
+            </Field>
+            <Field label="Gallery photos" span hint="Upload up to six photos from this device. They fill the grid in order. The follow button uses the Instagram URL from the Footer tab.">
+              <ImageUploader
+                value={instagram.images}
+                onChange={next => setInstagram({ ...instagram, images: next })}
+                folder="content"
+                maxFiles={6}
+                label="Instagram photo"
+                primaryLabel="First tile"
+                notify={showNotice}
+              />
+            </Field>
+          </div>
+          <div style={{ marginTop: 14, textAlign: "right" }}>
+            <button
+              type="button"
+              className="adm-btn"
+              disabled={busy}
+              onClick={() => void save({ instagram }, "Instagram gallery saved. The homepage is updated.")}
+            >
+              Save Instagram gallery
+            </button>
+          </div>
+        </Card>
+      ) : null}
+
+      {tab === "sale" ? (
+        // Keyed on the stored banner so a save + refresh remounts the editor
+        // with the values the server actually persisted.
+        <SaleBannerEditor
+          key={JSON.stringify(payload.settings.saleBanner)}
+          initial={payload.settings.saleBanner}
+          onSaved={async message => {
+            setNotice(message);
+            await onRefresh();
+          }}
+        />
+      ) : null}
+
       {tab === "founder" ? (
         <Card title="Founder story" subtitle="Photo, name and quote on the homepage">
           <div className="adm-form-grid">
@@ -315,13 +527,18 @@ function ContentEditor({
             <Field label="Quote" span>
               <textarea className="adm-textarea" value={founder.quote} onChange={event => setFounder({ ...founder, quote: event.target.value })} maxLength={600} />
             </Field>
-            <Field label="Photo URL" span>
-              <input className="adm-input" value={founder.image} onChange={event => setFounder({ ...founder, image: event.target.value })} />
+            <Field label="Founder photo" span hint="Upload a portrait from this device. It appears beside the founder's note on the homepage.">
+              <ImageUploader
+                value={founder.image ? [founder.image] : []}
+                onChange={next => setFounder({ ...founder, image: next[0] || "" })}
+                folder="content"
+                maxFiles={1}
+                label="founder photo"
+                primaryLabel="Photo"
+                notify={showNotice}
+              />
             </Field>
           </div>
-          {founder.image ? (
-            <img src={founder.image} alt={founder.name} style={{ width: 110, height: 130, objectFit: "cover", borderRadius: 10, marginTop: 12 }} />
-          ) : null}
           <div style={{ marginTop: 14, textAlign: "right" }}>
             <button type="button" className="adm-btn" disabled={busy} onClick={() => void saveFounder()}>
               Save founder story
@@ -380,6 +597,55 @@ function ContentEditor({
             </button>
           </div>
         </Card>
+      ) : null}
+
+      {tab === "brand" ? (
+        <div className="adm-stack">
+          <Card
+            title="Brand logo"
+            subtitle="Shown in the storefront header, footer, ROUO Assistant header and floating launcher. Leave empty to use the ROUO wordmark."
+          >
+            <ImageUploader
+              value={logo ? [logo] : []}
+              onChange={next => setLogo(next[0] || "")}
+              folder="brand"
+              maxFiles={1}
+              label="brand logo"
+              primaryLabel="Logo"
+              notify={showNotice}
+            />
+            <div className="adm-logo-preview" aria-label="Logo preview">
+              <span className="adm-mini">Header preview</span>
+              <div className="adm-logo-preview-bar">
+                {logo ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={logo} alt="ROUO logo preview" />
+                ) : (
+                  <span className="adm-logo-wordmark">ROUO</span>
+                )}
+                <span className="adm-logo-preview-links" aria-hidden="true">
+                  <i />
+                  <i />
+                  <i />
+                </span>
+              </div>
+            </div>
+            <div style={{ marginTop: 14, textAlign: "right" }}>
+              <button
+                type="button"
+                className="adm-btn"
+                disabled={busy}
+                onClick={() => void save({ logo }, logo ? "Brand logo saved. The header, footer and ROUO Assistant are updated." : "Logo cleared. The ROUO wordmark is back in the header, footer and assistant.")}
+              >
+                Save brand logo
+              </button>
+            </div>
+          </Card>
+          <div className="adm-note">
+            <strong>Tip:</strong> a transparent PNG or WebP with a wide wordmark (roughly 3:1) works best in the header.
+            Landscape photos with a logo centred on a plain background also crop cleanly.
+          </div>
+        </div>
       ) : null}
 
       {tab === "collections" ? (

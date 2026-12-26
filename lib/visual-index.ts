@@ -3,12 +3,15 @@ import { readJson, withLock, writeJson } from "@/lib/server-store";
 import {
   EMBEDDING_DIMENSIONS,
   EMBEDDING_MODEL,
-  embedImage,
-  embeddingConfigured,
-  fetchImagePart,
+  extractFeatures,
+  fetchImageBuffer,
   imageHash,
-  isFatalEmbeddingCode,
 } from "@/lib/embeddings";
+
+// Local visual index. Each product's cover photo is downloaded once, turned into
+// a compact descriptor on this server (no hosted AI service involved) and cached
+// in data/visual-index.json. A product whose photo URL changed is re-indexed on
+// its next search; deleted products are dropped automatically.
 
 export type VisualEntry = {
   imageHash: string;
@@ -32,7 +35,6 @@ export type IndexReport = {
   embedded: number;
   skipped: number;
   failed: { id: number; name: string; error: string }[];
-  // Set when Google rejects the key or billing; the remaining photos are skipped.
   fatal: string | null;
   updatedAt: string;
 };
@@ -57,6 +59,7 @@ export async function readVisualIndex(): Promise<VisualIndex> {
 function freshEntry(entry: VisualEntry | undefined, product: Product): boolean {
   return Boolean(
     entry &&
+      product.image &&
       entry.imageHash === imageHash(product.image) &&
       entry.image === product.image &&
       Array.isArray(entry.vector) &&
@@ -69,7 +72,7 @@ export async function visualIndexStatus(products: Product[]) {
   const total = products.length;
   const indexed = products.filter(product => freshEntry(index.entries[String(product.id)], product)).length;
   return {
-    configured: embeddingConfigured(),
+    configured: true,
     model: EMBEDDING_MODEL,
     dimensions: EMBEDDING_DIMENSIONS,
     total,
@@ -92,62 +95,41 @@ async function mapWithConcurrency<T, R>(items: T[], concurrency: number, task: (
   return results;
 }
 
-// Embeds only product photos that are new or whose URL changed. Unchanged
-// photos are never sent to Gemini again. Newly added products are picked up
+// Indexes only product photos that are new or whose URL changed. Unchanged
+// photos are never downloaded again. Newly added products are picked up
 // automatically the next time anything asks for the index.
 export async function indexProducts(
   products: Product[],
   options: { max?: number; force?: boolean; concurrency?: number } = {},
 ): Promise<IndexReport> {
-  const configured = embeddingConfigured();
   const before = await readVisualIndex();
   const pendingFor = (index: VisualIndex) =>
-    products.filter(product => options.force || !freshEntry(index.entries[String(product.id)], product));
+    products.filter(product => product.image && (options.force || !freshEntry(index.entries[String(product.id)], product)));
 
   const failed: IndexReport["failed"] = [];
   let embedded = 0;
-  let fatal: string | null = null;
-  const skipped = products.length - pendingFor(before).length;
-
-  if (!configured) {
-    return {
-      configured,
-      total: products.length,
-      indexed: products.length - pendingFor(before).length,
-      pending: pendingFor(before).length,
-      embedded,
-      skipped,
-      failed,
-      fatal: null,
-      updatedAt: before.updatedAt,
-    };
-  }
-
   const queue = pendingFor(before).slice(0, options.max ?? 12);
+  const skipped = products.length - pendingFor(before).length;
   const succeeded: Record<string, VisualEntry> = {};
 
-  await mapWithConcurrency(queue, options.concurrency ?? 3, async product => {
-    // Once Google says the key or billing is wrong, every remaining photo would
-    // fail the same way. Stop instead of sending 12 doomed requests.
-    if (fatal) return;
-    const part = await fetchImagePart(product.image);
-    if ("error" in part) {
-      failed.push({ id: product.id, name: product.name, error: part.error });
+  await mapWithConcurrency(queue, options.concurrency ?? 2, async product => {
+    const fetched = await fetchImageBuffer(product.image);
+    if ("error" in fetched) {
+      failed.push({ id: product.id, name: product.name, error: fetched.error });
       return;
     }
-    const result = await embedImage(part);
-    if ("error" in result) {
-      failed.push({ id: product.id, name: product.name, error: result.error });
-      if (isFatalEmbeddingCode(result.code)) fatal = result.code;
-      return;
+    try {
+      const vector = await extractFeatures(fetched.buffer);
+      succeeded[String(product.id)] = {
+        imageHash: imageHash(product.image),
+        image: product.image,
+        vector,
+        updatedAt: new Date().toISOString(),
+      };
+      embedded += 1;
+    } catch {
+      failed.push({ id: product.id, name: product.name, error: "The product photo could not be decoded. Use a JPG, PNG or WebP image." });
     }
-    succeeded[String(product.id)] = {
-      imageHash: imageHash(product.image),
-      image: product.image,
-      vector: result.vector,
-      updatedAt: new Date().toISOString(),
-    };
-    embedded += 1;
   });
 
   const index = await withLock(LOCK, async () => {
@@ -158,10 +140,10 @@ export async function indexProducts(
     Object.assign(latest.entries, succeeded);
     // Drop entries for products that were deleted, and entries that no longer
     // match the current photo so they cannot be matched by mistake.
-    const live = new Set(products.map(product => String(product.id)));
+    const live = new Map(products.map(product => [String(product.id), product]));
     for (const key of Object.keys(latest.entries)) {
-      const product = products.find(entry => String(entry.id) === key);
-      if (!live.has(key) || !product || latest.entries[key].imageHash !== imageHash(product.image)) {
+      const product = live.get(key);
+      if (!product || !product.image || latest.entries[key].imageHash !== imageHash(product.image)) {
         if (!succeeded[key]) delete latest.entries[key];
       }
     }
@@ -174,14 +156,14 @@ export async function indexProducts(
 
   const indexed = products.filter(product => freshEntry(index.entries[String(product.id)], product)).length;
   return {
-    configured,
+    configured: true,
     total: products.length,
     indexed,
     pending: products.length - indexed,
     embedded,
     skipped,
     failed,
-    fatal,
+    fatal: null,
     updatedAt: index.updatedAt,
   };
 }

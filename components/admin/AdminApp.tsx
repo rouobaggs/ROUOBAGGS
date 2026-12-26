@@ -47,7 +47,7 @@ const NAV: { group: string; items: Section[] }[] = [
   {
     group: "Storefront",
     items: [
-      { id: "content", label: "Content", title: "Homepage & Content", description: "Banners, collections, featured products, founder story and footer copy.", icon: "layout", permission: "content" },
+      { id: "content", label: "Content", title: "Homepage & Content", description: "Hero banners, side banners, brand logo, Instagram gallery, sale banner, collections, founder story and footer copy.", icon: "layout", permission: "content" },
       { id: "payments", label: "Payments & Finance", title: "Payments & Finance", description: "Transactions, refunds, gateway status and commission settings.", icon: "card", permission: "finance" },
       { id: "offers", label: "Offers & Marketing", title: "Offers & Marketing", description: "Coupons, expiry, usage limits and storefront campaigns.", icon: "tag", permission: "marketing" },
     ],

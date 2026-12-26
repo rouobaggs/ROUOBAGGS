@@ -162,7 +162,8 @@ export async function GET() {
     categorySplit,
     lowStock,
     search: {
-      configured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      // Visual search runs on the local engine, so it is always available.
+    configured: true,
       threshold: settings.imageSearch.threshold,
       recent: searchLogs.slice(0, 5),
     },

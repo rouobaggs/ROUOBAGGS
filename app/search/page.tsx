@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Header, Footer, ProductCard, colorHex } from "@/components/Storefront";
 import { useShopStore } from "@/lib/shop-store";
-import { embeddingFromImage, embeddingFromSrc, similarity, type Embedding } from "@/lib/visual-search";
 
 type VisualProduct = {
   id: number;
@@ -22,8 +21,9 @@ type VisualProduct = {
 };
 
 type VisualMatch = { score: number; percent: number; product: VisualProduct };
+type Detection = { detector: string; used: boolean; label: string | null; confidence: number | null; box: { left: number; top: number; width: number; height: number } | null; note: string | null };
 type Status = "idle" | "preparing" | "searching" | "done" | "empty" | "error";
-type IndexStatus = { configured: boolean; total: number; indexed: number; pending: number; model: string };
+type IndexStatus = { total: number; indexed: number; pending: number; model: string };
 
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
 
@@ -36,10 +36,7 @@ async function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
-// Browsers can display HEIC/WebP/PNG but Gemini's inline image input accepts
-// JPEG and PNG. Re-encode on the device, capped at 1280px, so uploads are small
-// and predictable. If the browser cannot decode the file, the original JPG/PNG
-// is sent instead.
+// Re-encode on the device, capped at 1280px, so uploads are small and predictable.
 async function prepareUpload(file: File, previewUrl: string): Promise<Blob> {
   try {
     const image = await loadImage(previewUrl);
@@ -54,8 +51,8 @@ async function prepareUpload(file: File, previewUrl: string): Promise<Blob> {
     if (blob) return blob;
     throw new Error("encode");
   } catch {
-    if (file.type === "image/jpeg" || file.type === "image/png") return file;
-    throw new Error("This browser could not read that photo. Try a JPG or PNG.");
+    if (file.type === "image/jpeg" || file.type === "image/png" || file.type === "image/webp") return file;
+    throw new Error("This browser could not read that photo. Try a JPG, PNG or WebP photo.");
   }
 }
 
@@ -66,29 +63,32 @@ export default function SearchPage() {
   const [status, setStatus] = useState<Status>("idle");
   const [matches, setMatches] = useState<VisualMatch[]>([]);
   const [message, setMessage] = useState("");
-  const [errorCode, setErrorCode] = useState("");
   const [index, setIndex] = useState<IndexStatus | null>(null);
-  const [fallback, setFallback] = useState<{ id: number; score: number }[]>([]);
-  const [fallbackBusy, setFallbackBusy] = useState(false);
+  const [detection, setDetection] = useState<Detection | null>(null);
+  const [currentFile, setCurrentFile] = useState<File | null>(null);
+  const [dragging, setDragging] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const previewRef = useRef("");
-  const [currentFile,setCurrentFile] = useState<File | null>(null);
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return [];
-    return products.filter(product =>
-      [product.name, product.category, product.collection, product.colors.join(" "), product.material, product.sku, product.size]
-        .join(" ")
-        .toLowerCase()
-        .includes(q),
-    );
+    return products
+      .filter(product => product.active !== false)
+      .filter(product =>
+        [product.name, product.category, product.collection, (product.collections || []).join(" "), product.colors.join(" "), product.material, product.sku, product.size]
+          .join(" ")
+          .toLowerCase()
+          .includes(q),
+      );
   }, [query, products]);
 
   useEffect(() => {
     fetch("/api/visual-index", { cache: "no-store" })
       .then(res => (res.ok ? res.json() : null))
-      .then(data => { if (data) setIndex(data); })
+      .then(data => {
+        if (data) setIndex({ total: data.total, indexed: data.indexed, pending: data.pending, model: data.model });
+      })
       .catch(() => {});
   }, []);
 
@@ -98,18 +98,21 @@ export default function SearchPage() {
     setCurrentFile(null);
     setPreview("");
     setMatches([]);
-    setFallback([]);
+    setDetection(null);
     setStatus("idle");
     setMessage("");
-    setErrorCode("");
   }
 
   async function onFile(file?: File) {
     if (!file) return;
+    if (!/^image\/(jpeg|png|webp|heic|heif)$/i.test(file.type) && !/\.(jpe?g|png|webp|heic|heif)$/i.test(file.name)) {
+      setStatus("error");
+      setMessage("That file is not an image. Choose a JPG, PNG or WebP photo.");
+      return;
+    }
     if (file.size > 20 * 1024 * 1024) {
       setStatus("error");
       setMessage("That photo is over 20 MB. Choose a smaller image.");
-      setErrorCode("too_large");
       return;
     }
 
@@ -126,7 +129,7 @@ export default function SearchPage() {
       if (blob.size > MAX_UPLOAD_BYTES) throw new Error("The prepared image is still larger than 8 MB.");
 
       setStatus("searching");
-      setMessage("Comparing your photo with the ROUO collection…");
+      setMessage("Looking for the bag, then comparing it with the ROUO collection…");
 
       const form = new FormData();
       form.append("image", blob, "search.jpg");
@@ -135,58 +138,30 @@ export default function SearchPage() {
 
       if (!res.ok) {
         setStatus("error");
-        setErrorCode(data.code || "request_failed");
         setMessage(data.error || "The search could not be completed. Please try again.");
         return;
       }
 
       setMatches(data.matches || []);
+      setDetection(data.detection || null);
       setStatus(data.matches?.length ? "done" : "empty");
-      setMessage(data.matches?.length ? "" : data.message || "No close match in the current collection.");
-      if (data.indexed !== undefined) {
-        setIndex(current => current ? { ...current, indexed: data.indexed, pending: data.pending ?? current.pending } : current);
-      }
-      if (data.pending > 0) {
-        setIndex(current => current ? { ...current, pending: data.pending } : current);
+      setMessage(data.matches?.length ? "" : data.message || "No close match in the current collection. Try another photo or search by name.");
+      if (data.indexed !== undefined || data.pending !== undefined) {
+        setIndex(current => ({
+          total: current?.total ?? data.indexed + (data.pending ?? 0),
+          indexed: data.indexed ?? current?.indexed ?? 0,
+          pending: data.pending ?? current?.pending ?? 0,
+          model: data.model || current?.model || "local",
+        }));
       }
     } catch (error) {
       setStatus("error");
-      setErrorCode("prepare_failed");
       setMessage(error instanceof Error ? error.message : "We could not read that photo. Please try another.");
     }
   }
 
-  // Honest fallback when the Gemini key has not been configured: the existing
-  // on-device colour histogram. It never claims to be AI image understanding.
-  async function runFallback() {
-    if (!preview) return;
-    setFallbackBusy(true);
-    setStatus("searching");
-    setMessage("Running the on-device colour comparison…");
-    try {
-      const queryImage = await loadImage(preview);
-      const queryEmb: Embedding = embeddingFromImage(queryImage);
-      const scored: { id: number; score: number }[] = [];
-      for (const product of products) {
-        const embedding = await embeddingFromSrc(product.image);
-        if (embedding) scored.push({ id: product.id, score: similarity(queryEmb, embedding) });
-      }
-      scored.sort((a, b) => b.score - a.score);
-      setFallback(scored.slice(0, 8));
-      setStatus(scored.length ? "done" : "empty");
-      setMessage(scored.length ? "" : "The catalogue photos could not be compared in this browser.");
-    } catch {
-      setStatus("error");
-      setMessage("The on-device comparison failed. Try a clearer JPG or PNG.");
-    } finally {
-      setFallbackBusy(false);
-    }
-  }
-
   const hasImage = Boolean(preview);
-  // A missing key, a rejected key and a project without a free tier are all
-  // "AI is switched off", so each offers the colour-only preview.
-  const aiUnavailable = errorCode === "missing_key" || errorCode === "billing" || errorCode === "auth";
+  const busy = status === "preparing" || status === "searching";
   const showVisualResults = !query && (status === "done" || status === "empty");
 
   return (
@@ -203,9 +178,34 @@ export default function SearchPage() {
               placeholder="Search name, category, colour or collection"
               aria-label="Search catalogue"
             />
-            <span aria-hidden="true">⌕</span>
+            <button
+              type="button"
+              className="text-search-camera"
+              aria-label="Search with a photo"
+              title="Search with a photo"
+              onClick={() => {
+                setQuery("");
+                fileRef.current?.click();
+              }}
+            >
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                <path d="M4 8.5h3l1.5-2.5h7L17 8.5h3v10H4z" />
+                <circle cx="12" cy="13.2" r="3.2" />
+              </svg>
+            </button>
           </div>
           {query && <p className="search-count">{results.length} {results.length === 1 ? "result" : "results"}</p>}
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+            capture="environment"
+            hidden
+            onChange={event => {
+              void onFile(event.target.files?.[0]);
+              event.target.value = "";
+            }}
+          />
         </section>
 
         {query ? (
@@ -228,73 +228,114 @@ export default function SearchPage() {
               <p className="eyebrow">VISUAL IMAGE SEARCH</p>
               <h2>Upload an inspiration photo</h2>
               <p className="visual-lede">
-                Gemini compares your photo with the product photos using real image embeddings. The upload is used for
-                this search and is not saved. You will see the closest designs, their colours and details.
+                Our visual search runs entirely on the ROUO server. It finds the bag in your photo, then compares its
+                shape, colour and structure with the collection. Your upload is used for this search only and is not saved.
               </p>
               {index && (
                 <p className="visual-index-status">
-                  {index.configured
-                    ? `${index.indexed} of ${index.total} designs indexed${index.pending ? ` · ${index.pending} pending` : ""}`
-                    : "AI matching is not configured on this server yet."}
+                  {index.total > 0 ? `${index.indexed} of ${index.total} designs indexed${index.pending ? ` · ${index.pending} pending` : ""}` : "Indexing the collection…"}
                 </p>
               )}
 
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+                capture="environment"
+                hidden
+                onChange={event => {
+                  void onFile(event.target.files?.[0]);
+                  event.target.value = "";
+                }}
+              />
+
               {hasImage ? (
                 <>
-                  <div className="image-preview">
+                  <div className={`image-preview${busy ? " is-scanning" : ""}`}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img src={preview} alt="Uploaded search preview" />
-                    <button onClick={clearImage} aria-label="Remove image">×</button>
+                    {detection?.used && detection.box && !busy ? (
+                      <span
+                        className="detect-box"
+                        style={{
+                          left: `${detection.box.left * 100}%`,
+                          top: `${detection.box.top * 100}%`,
+                          width: `${detection.box.width * 100}%`,
+                          height: `${detection.box.height * 100}%`,
+                        }}
+                      >
+                        <em>{detection.label}{detection.confidence ? ` · ${Math.round(detection.confidence * 100)}%` : ""}</em>
+                      </span>
+                    ) : null}
+                    {busy ? <span className="scan-line" aria-hidden="true" /> : null}
+                    <button onClick={clearImage} aria-label="Remove image" type="button">×</button>
                   </div>
-                  {(status === "preparing" || status === "searching") && <p role="status" className="visual-status">{message}</p>}
+                  {busy && (
+                    <p role="status" className="visual-status">
+                      <span className="typing-dots" aria-hidden="true"><i /><i /><i /></span> {message}
+                    </p>
+                  )}
                   {status === "error" && (
                     <div className="visual-error" role="alert">
                       <p>{message}</p>
-                      {aiUnavailable ? (
-                        <>
-                          <button className="button outline" onClick={runFallback} disabled={fallbackBusy}>
-                            {fallbackBusy ? "Comparing…" : "Use the colour-only preview instead"}
-                          </button>
-                          <p className="visual-hint">
-                            The colour-only preview runs entirely in your browser and compares dominant colours, not
-                            shapes or styles.{" "}
-                            {errorCode === "missing_key"
-                              ? "Ask the site owner to add GEMINI_API_KEY for true AI matching."
-                              : "AI matching stays off until the site owner fixes the Gemini project for this key."}
-                          </p>
-                        </>
-                      ) : (
-                        <>
-                          {currentFile && (
-                            <button className="button outline" onClick={() => onFile(currentFile || undefined)}>
-                              Try again
-                            </button>
-                          )}
-                          <p className="visual-hint">
-                            If this keeps happening, ask the site owner to check the Gemini key and the product photo
-                            URLs in the admin dashboard.
-                          </p>
-                        </>
+                      {currentFile && (
+                        <button className="button outline" onClick={() => void onFile(currentFile)}>
+                          Try again
+                        </button>
                       )}
                     </div>
                   )}
+                  {detection?.used && !busy && status === "done" ? (
+                    <p className="visual-hint">
+                      Matched on the {detection.label || "bag"} found in your photo{detection.confidence ? ` (${Math.round(detection.confidence * 100)}% detection confidence)` : ""}.
+                    </p>
+                  ) : null}
                 </>
               ) : (
-                <label className="image-upload">
+                <label
+                  className={`image-upload${dragging ? " is-dragging" : ""}`}
+                  onDragOver={event => {
+                    event.preventDefault();
+                    setDragging(true);
+                  }}
+                  onDragLeave={() => setDragging(false)}
+                  onDrop={event => {
+                    event.preventDefault();
+                    setDragging(false);
+                    void onFile(event.dataTransfer.files?.[0]);
+                  }}
+                >
                   <strong>Choose a photo</strong>
-                  <span>From gallery or camera · JPG, PNG, WebP or HEIC</span>
+                  <span>Drop it here, or click to browse · JPG, PNG, WebP or HEIC</span>
                   <input
-                    ref={fileRef}
                     type="file"
-                    accept="image/*"
+                    accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
                     hidden
                     onChange={event => {
-                      onFile(event.target.files?.[0]);
+                      void onFile(event.target.files?.[0]);
                       event.target.value = "";
                     }}
                   />
                 </label>
               )}
             </section>
+
+            {busy && (
+              <section className="visual-results-section" aria-hidden="true">
+                <div className="visual-results">
+                  {Array.from({ length: 4 }).map((_, i) => (
+                    <div className="visual-result skeleton-card" key={i}>
+                      <div className="skeleton skeleton-image" />
+                      <div className="visual-result-body">
+                        <div className="skeleton skeleton-line" style={{ width: "45%" }} />
+                        <div className="skeleton skeleton-line" style={{ width: "80%", height: 20 }} />
+                        <div className="skeleton skeleton-line" style={{ width: "35%" }} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
 
             {showVisualResults && matches.length > 0 && (
               <section className="visual-results-section">
@@ -309,6 +350,7 @@ export default function SearchPage() {
                   {matches.map(match => (
                     <article className="visual-result" key={match.product.id}>
                       <Link href={match.product.href} className="visual-result-image">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img src={match.product.image} alt={match.product.name} />
                         <span className="match-score">{match.percent}% visual match</span>
                       </Link>
@@ -327,38 +369,16 @@ export default function SearchPage() {
                     </article>
                   ))}
                 </div>
+                <p className="visual-hint">
+                  Similarity is based on colour, shape and structure. Results are a guide — open a design to see its colours, size and details.
+                </p>
               </section>
             )}
 
-            {showVisualResults && matches.length === 0 && fallback.length > 0 && (
-              <section className="visual-results-section">
-                <div className="visual-results-heading">
-                  <div>
-                    <p className="eyebrow">COLOUR-ONLY PREVIEW</p>
-                    <h2>Closest colours in the collection</h2>
-                  </div>
-                  <button className="button outline" onClick={clearImage}>Clear</button>
-                </div>
-                <p className="visual-hint">This preview is not Gemini image matching. It compares dominant colours on your device.</p>
-                <div className="product-grid shop-grid">
-                  {fallback.map(match => {
-                    const product = products.find(entry => entry.id === match.id);
-                    if (!product) return null;
-                    return (
-                      <div key={match.id}>
-                        <ProductCard product={product} />
-                        <span className="match-score">{match.score}% colour match</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
-
-            {status === "empty" && matches.length === 0 && fallback.length === 0 && hasImage && (
+            {status === "empty" && matches.length === 0 && hasImage && (
               <section className="visual-empty" role="status">
                 <h2>No close match in the current collection</h2>
-                <p>{message || "Try a clearer photo showing the whole product, or search by name."}</p>
+                <p>{message || "Try a clearer photo showing the whole bag, or search by name."}</p>
                 <div className="visual-empty-actions">
                   <button className="button" onClick={clearImage}>Try another photo</button>
                   <button className="button outline" onClick={() => fileRef.current?.click()}>Choose a file</button>

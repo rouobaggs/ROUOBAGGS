@@ -1,25 +1,45 @@
 import { createHash } from "node:crypto";
+import sharp from "sharp";
 
-// Gemini multimodal embeddings. One model, one vector space: product photos and
-// customer uploads are embedded the same way, so a photo of a bag can be ranked
-// against the catalogue directly.
-export const EMBEDDING_MODEL = "gemini-embedding-2";
-export const EMBEDDING_DIMENSIONS = 1536;
-const API_ROOT = "https://generativelanguage.googleapis.com/v1beta/models";
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+// Local visual features for ROUO image search. Nothing in this file calls a
+// hosted model or a paid API: product and customer photos are decoded with
+// sharp and turned into a compact descriptor on the server itself.
+//
+// The descriptor has five blocks; EMBEDDING_DIMENSIONS is derived from the
+// block sizes below so the extractor, the index cache and the similarity
+// function cannot drift apart (347 values in total):
+//   1. HSV colour histograms (hue × saturation, value, saturation) -> 32 values
+//   2. 4×4 spatial colour grid (mean RGB per cell)                 -> 48 values
+//   3. 16×16 greyscale thumbnail (coarse shape / layout)           -> 256 values
+//   4. Edge structure: gradient energy, coverage, 8 orientation
+//      bins                                                         -> 10 values
+//   5. Aspect ratio scalar (log-bucketed), the last value          ->  1 value
+// `visualSimilarity` compares each block with a bounded 0..1 score, so the
+// storefront's match percentage has a stable meaning.
 
-export type ImagePart = { base64: string; mimeType: "image/jpeg" | "image/png" };
-export type EmbeddingResult =
-  | { vector: number[] }
-  | { error: string; status: number; code: "missing_key" | "rate_limited" | "bad_image" | "api_error" | "billing" | "auth" };
+export const EMBEDDING_MODEL = "rouo-local-visual-v1";
+export const embeddingConfigured = () => true;
 
-// 403/401 mean the key or its project is the problem, not the photo. These are
-// fatal for a whole indexing run, so callers stop instead of retrying 12 photos.
-export const isFatalEmbeddingCode = (code: string) => code === "auth" || code === "billing" || code === "missing_key";
+const SAMPLE = 64;
+const GRID = 4;
+const THUMB = 16;
+const HUE_BINS = 12;
+const VALUE_BINS = 4;
+const SAT_BINS = 4;
+const ORIENT_BINS = 8;
 
-export const embeddingConfigured = () => Boolean(process.env.GEMINI_API_KEY?.trim());
+const HUE_STRIDE = HUE_BINS * 2; // hue is split by "is it saturated enough to trust the hue"
+const OFFSET_HSV = 0;
+const OFFSET_GRID = OFFSET_HSV + HUE_STRIDE + VALUE_BINS + SAT_BINS; // 32
+const OFFSET_THUMB = OFFSET_GRID + GRID * GRID * 3; // 80
+const OFFSET_EDGE = OFFSET_THUMB + THUMB * THUMB; // 336
+const EDGE_BINS = 2 + ORIENT_BINS; // energy, coverage, orientation bins
+const ASPECT_INDEX = OFFSET_EDGE + EDGE_BINS; // 346
+export const EMBEDDING_DIMENSIONS = OFFSET_EDGE + EDGE_BINS + 1; // 347
 
-export const imageHash = (image: string) => createHash("sha256").update(image).digest("hex");
+export const isFatalEmbeddingCode = (_code: string) => false;
+
+export const imageHash = (image: string): string => createHash("sha256").update(image).digest("hex");
 
 export function cosineSimilarity(a: number[], b: number[]): number {
   if (!a.length || a.length !== b.length) return 0;
@@ -35,23 +55,28 @@ export function cosineSimilarity(a: number[], b: number[]): number {
   return dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
-export async function fetchImagePart(url: string): Promise<ImagePart | { error: string; code: "bad_image" }> {
+const MAX_SOURCE_BYTES = 15 * 1024 * 1024;
+
+export type FetchedImage = { buffer: Buffer; width: number; height: number } | { error: string; code: "bad_image" };
+
+const looksLikeImage = (bytes: Buffer) =>
+  (bytes[0] === 0xff && bytes[1] === 0xd8) || // JPEG
+  (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) || // PNG
+  (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[8] === 0x57); // WebP
+
+/** Download a product photo. External hosts need no API key; the bytes are kept in memory only. */
+export async function fetchImageBuffer(url: string): Promise<FetchedImage> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
   try {
-    const res = await fetch(url, {
-      headers: { Accept: "image/jpeg,image/png" },
-      cache: "no-store",
-      signal: controller.signal,
-    });
+    const res = await fetch(url, { headers: { Accept: "image/*" }, cache: "no-store", signal: controller.signal });
     if (!res.ok) return { error: `Product photo could not be downloaded (${res.status}).`, code: "bad_image" };
-    const mimeType = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-    if (mimeType !== "image/jpeg" && mimeType !== "image/png") {
-      return { error: `Product photo is ${mimeType || "an unknown type"}; Gemini accepts JPEG or PNG.`, code: "bad_image" };
-    }
-    const bytes = Buffer.from(await res.arrayBuffer());
-    if (bytes.length > MAX_IMAGE_BYTES) return { error: "Product photo is larger than 8 MB.", code: "bad_image" };
-    return { base64: bytes.toString("base64"), mimeType };
+    const length = Number(res.headers.get("content-length") || 0);
+    if (length > MAX_SOURCE_BYTES) return { error: "Product photo is larger than 15 MB.", code: "bad_image" };
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (buffer.length > MAX_SOURCE_BYTES) return { error: "Product photo is larger than 15 MB.", code: "bad_image" };
+    if (!looksLikeImage(buffer)) return { error: "Product photo is not a JPEG, PNG or WebP image.", code: "bad_image" };
+    return { buffer, width: 0, height: 0 };
   } catch {
     return { error: "Product photo could not be downloaded before the timeout.", code: "bad_image" };
   } finally {
@@ -59,97 +84,150 @@ export async function fetchImagePart(url: string): Promise<ImagePart | { error: 
   }
 }
 
-// The key stays on the server. Nothing about it is sent to the browser; callers
-// receive either a vector or a safe error message.
-export async function embedImage(part: ImagePart): Promise<EmbeddingResult> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    return {
-      error: "Visual search is not configured yet. Add GEMINI_API_KEY to the server environment and rebuild the index.",
-      status: 503,
-      code: "missing_key",
-    };
+type Pixel = { r: number; g: number; b: number };
+
+function hsv(p: Pixel): { h: number; s: number; v: number } {
+  const r = p.r / 255;
+  const g = p.g / 255;
+  const b = p.b / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const delta = max - min;
+  let h = 0;
+  if (delta > 1e-6) {
+    if (max === r) h = ((g - b) / delta) % 6;
+    else if (max === g) h = (b - r) / delta + 2;
+    else h = (r - g) / delta + 4;
+    h = (h / 6 + 1) % 1;
+  }
+  return { h, s: max === 0 ? 0 : delta / max, v: max };
+}
+
+const normalizeL1 = (values: number[]) => {
+  const sum = values.reduce((total, value) => total + value, 0);
+  return sum > 0 ? values.map(value => value / sum) : values;
+};
+
+/** Turn an image buffer into the fixed-length local descriptor. Throws when the image cannot be decoded. */
+export async function extractFeatures(input: Buffer): Promise<number[]> {
+  const meta = await sharp(input, { failOn: "error" }).rotate().metadata();
+  const aspect = meta.width && meta.height ? meta.width / meta.height : 1;
+
+  const { data, info } = await sharp(input, { failOn: "error" })
+    .rotate()
+    .flatten({ background: { r: 250, g: 246, b: 242 } })
+    .resize(SAMPLE, SAMPLE, { fit: "cover", position: "centre" })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const channels = info.channels;
+  if (channels < 3 || data.length < SAMPLE * SAMPLE * channels) throw new Error("Image could not be decoded to RGB pixels.");
+
+  const pixels: Pixel[] = new Array(SAMPLE * SAMPLE);
+  for (let i = 0; i < SAMPLE * SAMPLE; i++) {
+    pixels[i] = { r: data[i * channels], g: data[i * channels + 1], b: data[i * channels + 2] };
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 40_000);
-  try {
-    const res = await fetch(`${API_ROOT}/${EMBEDDING_MODEL}:embedContent`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-      cache: "no-store",
-      signal: controller.signal,
-      body: JSON.stringify({
-        model: `models/${EMBEDDING_MODEL}`,
-        content: { parts: [{ inline_data: { mime_type: part.mimeType, data: part.base64 } }] },
-        output_dimensionality: EMBEDDING_DIMENSIONS,
-      }),
-    });
-
-    const data = (await res.json().catch(() => null)) as
-      | { embedding?: { values?: unknown }; embeddings?: { values?: unknown }[]; error?: { message?: string } }
-      | null;
-
-    if (!res.ok) {
-      const message = data?.error?.message || "";
-      if (res.status === 429) {
-        return { error: "Gemini's rate limit was reached. Please try again in a minute.", status: 429, code: "rate_limited" };
-      }
-      // 400 is used for both a rejected image and an invalid API key, so check
-      // the message before blaming the customer's photo.
-      if (res.status === 400 && !/api key|credential|permission|not valid/i.test(message)) {
-        return { error: "That image could not be read. Try a JPG or PNG under 8 MB.", status: 400, code: "bad_image" };
-      }
-      console.error("Gemini embedding failed", res.status, message.slice(0, 300));
-
-      // Google reports a project without a usable free tier as 403, exactly like
-      // a revoked key. The message tells them apart, so the owner gets a fix
-      // they can act on instead of "check your API key".
-      if (/billing|free tier|paid tier|quota project/i.test(message)) {
-        return {
-          error:
-            "This Gemini project has no usable free tier, so embeddings are switched off. Enable billing on the project that owns GEMINI_API_KEY at aistudio.google.com/billing, or use a key from a project where the free tier is available.",
-          status: 402,
-          code: "billing",
-        };
-      }
-      if (res.status === 401 || res.status === 403 || /api key|credential|permission|not valid|disabled/i.test(message)) {
-        return {
-          error: "Gemini rejected the server's API key or project. Check GEMINI_API_KEY and that the Gemini API is enabled for it.",
-          status: 502,
-          code: "auth",
-        };
-      }
-      return {
-        error:
-          res.status === 404
-            ? `The ${EMBEDDING_MODEL} model is not available to this API key. Check the Gemini project and model access.`
-            : "Gemini could not create an embedding right now. Please try again.",
-        status: 502,
-        code: "api_error",
-      };
-    }
-
-    const values = Array.isArray(data?.embedding?.values)
-      ? data.embedding.values
-      : Array.isArray(data?.embeddings?.[0]?.values)
-        ? data.embeddings[0].values
-        : null;
-
-    if (!values || !values.length || !values.every(value => typeof value === "number")) {
-      console.error("Gemini returned an unexpected embedding shape");
-      return { error: "Gemini returned an unexpected embedding. Please try again.", status: 502, code: "api_error" };
-    }
-
-    return { vector: values as number[] };
-  } catch (error) {
-    const timeout = error instanceof Error && error.name === "AbortError";
-    return {
-      error: timeout ? "Gemini took too long to answer. Please try again." : "Could not reach Gemini. Check the server connection.",
-      status: timeout ? 504 : 502,
-      code: "api_error",
-    };
-  } finally {
-    clearTimeout(timer);
+  // 1. Colour histograms -----------------------------------------------------
+  const hueSat = new Array(HUE_STRIDE).fill(0);
+  const valueHist = new Array(VALUE_BINS).fill(0);
+  const satHist = new Array(SAT_BINS).fill(0);
+  for (const pixel of pixels) {
+    const { h, s, v } = hsv(pixel);
+    // Near-grey pixels have a meaningless hue, so they share one "neutral" bucket
+    // instead of scattering counts across the hue wheel.
+    const hueBin = s < 0.18 ? 0 : Math.min(HUE_BINS - 1, Math.floor(h * HUE_BINS)) + 1;
+    const satBand = s >= 0.45 ? 1 : 0;
+    hueSat[satBand * HUE_BINS + Math.min(HUE_BINS - 1, hueBin === 0 ? 0 : hueBin - 1)] += 1;
+    valueHist[Math.min(VALUE_BINS - 1, Math.floor(v * VALUE_BINS))] += 1;
+    satHist[Math.min(SAT_BINS - 1, Math.floor(s * SAT_BINS))] += 1;
   }
+  const hsvBlock = [...normalizeL1(hueSat), ...normalizeL1(valueHist), ...normalizeL1(satHist)];
+
+  // 2. Spatial colour grid ---------------------------------------------------
+  const cell = SAMPLE / GRID;
+  const grid = new Array(GRID * GRID * 3).fill(0);
+  for (let y = 0; y < SAMPLE; y++) {
+    for (let x = 0; x < SAMPLE; x++) {
+      const index = (Math.floor(y / cell) * GRID + Math.floor(x / cell)) * 3;
+      const pixel = pixels[y * SAMPLE + x];
+      grid[index] += pixel.r;
+      grid[index + 1] += pixel.g;
+      grid[index + 2] += pixel.b;
+    }
+  }
+  const cellArea = cell * cell;
+  const gridBlock = grid.map(value => value / cellArea / 255);
+
+  // 3. Greyscale thumbnail ---------------------------------------------------
+  const grey = new Float32Array(SAMPLE * SAMPLE);
+  for (let i = 0; i < pixels.length; i++) {
+    grey[i] = (0.299 * pixels[i].r + 0.587 * pixels[i].g + 0.114 * pixels[i].b) / 255;
+  }
+  const step = SAMPLE / THUMB;
+  const thumbBlock = new Array(THUMB * THUMB).fill(0);
+  for (let ty = 0; ty < THUMB; ty++) {
+    for (let tx = 0; tx < THUMB; tx++) {
+      let total = 0;
+      let count = 0;
+      for (let y = Math.floor(ty * step); y < Math.floor((ty + 1) * step); y++) {
+        for (let x = Math.floor(tx * step); x < Math.floor((tx + 1) * step); x++) {
+          total += grey[y * SAMPLE + x];
+          count += 1;
+        }
+      }
+      thumbBlock[ty * THUMB + tx] = count ? total / count : 0;
+    }
+  }
+
+  // 4. Edge structure --------------------------------------------------------
+  const orientation = new Array(ORIENT_BINS).fill(0);
+  let energy = 0;
+  let strong = 0;
+  let counted = 0;
+  for (let y = 1; y < SAMPLE - 1; y++) {
+    for (let x = 1; x < SAMPLE - 1; x++) {
+      const gx = grey[y * SAMPLE + x + 1] - grey[y * SAMPLE + x - 1];
+      const gy = grey[(y + 1) * SAMPLE + x] - grey[(y - 1) * SAMPLE + x];
+      const magnitude = Math.sqrt(gx * gx + gy * gy);
+      energy += magnitude;
+      if (magnitude > 0.12) strong += 1;
+      counted += 1;
+      if (magnitude > 0.04) {
+        const angle = (Math.atan2(gy, gx) + Math.PI) / (2 * Math.PI); // 0..1
+        orientation[Math.min(ORIENT_BINS - 1, Math.floor(angle * ORIENT_BINS))] += magnitude;
+      }
+    }
+  }
+  const edgeBlock = [energy / counted, strong / counted, ...normalizeL1(orientation)];
+  // Aspect similarity is bucketed by log scale so 1:1 vs 4:3 is close while 1:1 vs 16:9 is not.
+  const aspectScalar = Math.min(1, Math.log(Math.max(0.2, aspect)) / Math.log(4) + 0.5);
+
+  return [...hsvBlock, ...gridBlock, ...thumbBlock, ...edgeBlock, aspectScalar];
+}
+
+/** Bounded 0..1 similarity between two descriptors. 1 means identical. */
+export function visualSimilarity(a: number[], b: number[]): number {
+  if (a.length !== b.length || a.length < EMBEDDING_DIMENSIONS) return 0;
+
+  const l1 = (start: number, length: number) => {
+    let diff = 0;
+    for (let i = 0; i < length; i++) diff += Math.abs(a[start + i] - b[start + i]);
+    return Math.max(0, 1 - diff / 2);
+  };
+  const mae = (start: number, length: number) => {
+    let diff = 0;
+    for (let i = 0; i < length; i++) diff += Math.abs(a[start + i] - b[start + i]);
+    return Math.max(0, 1 - diff / length);
+  };
+
+  const colour = l1(OFFSET_HSV, HUE_STRIDE + VALUE_BINS + SAT_BINS);
+  const spatial = mae(OFFSET_GRID, GRID * GRID * 3);
+  const thumb = mae(OFFSET_THUMB, THUMB * THUMB);
+  const energy = l1(OFFSET_EDGE, 2);
+  const orientation = l1(OFFSET_EDGE + 2, ORIENT_BINS);
+  const structure = 0.45 * energy + 0.55 * orientation;
+  const aspect = 1 - Math.abs(a[ASPECT_INDEX] - b[ASPECT_INDEX]);
+
+  return Math.min(1, Math.max(0, 0.42 * colour + 0.18 * spatial + 0.16 * thumb + 0.14 * structure + 0.1 * aspect));
 }

@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Sign in — ROUO",
-  description: "Sign in to your ROUO customer account or the staff dashboard.",
+  description: "Sign in to your ROUO account to see your orders, wishlist and check out faster.",
 };
 
 export default async function Login({

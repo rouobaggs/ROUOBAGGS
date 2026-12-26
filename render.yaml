@@ -1,0 +1,91 @@
+# Render Blueprint for the ROUO Next.js app (storefront + /admin + API routes).
+#
+# Deploy: push this repository to GitHub, then in Render choose
+#   New + -> Blueprint -> pick the repository.
+# Render reads this file, builds with `npm ci && npm run build`, starts the app
+# on 0.0.0.0:$PORT and checks /health.
+#
+# IMPORTANT: data/*.json (catalogue, orders, sessions, users) is local disk on
+# the Render instance. It survives restarts of the same instance but is not
+# shared between instances and is lost if the service is recreated. Attach a
+# persistent disk (see the commented block) or move to a database before
+# taking live traffic; see README "Deployment".
+#
+# Fill the values marked `sync: false` in the Render dashboard (Environment).
+
+services:
+  - type: web
+    name: rouo
+    runtime: node
+    region: singapore
+    plan: starter
+    branch: main
+    buildCommand: npm ci && npm run build
+    startCommand: npx next start -H 0.0.0.0 -p $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22.12.0"
+      - key: NODE_ENV
+        value: production
+      - key: NEXT_TELEMETRY_DISABLED
+        value: "1"
+
+      # --- Supabase Storage (admin device uploads) ---
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_BUCKET
+        value: rouo-images
+
+      # --- Gemini (ROUO Assistant only; visual search is local and never calls Gemini) ---
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_CHAT_MODEL
+        value: gemini-2.5-flash
+
+      # --- Razorpay payments ---
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+
+      # --- Shiprocket shipping ---
+      - key: SHIPROCKET_EMAIL
+        sync: false
+      - key: SHIPROCKET_PASSWORD
+        sync: false
+      - key: SHIPROCKET_WEBHOOK_TOKEN
+        sync: false
+      - key: SHIPROCKET_PICKUP_LOCATION
+        value: Primary
+      - key: SHIPROCKET_PICKUP_PINCODE
+        sync: false
+
+      # --- URLs and CORS (set once the Vercel / custom domain is known) ---
+      - key: FRONTEND_URL
+        sync: false
+      - key: BACKEND_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+
+      # --- Optional local YOLO detector for visual search ---
+      - key: VISUAL_DETECTOR
+        value: auto
+      - key: YOLO_MODEL_PATH
+        value: models/yolov8n.onnx
+      - key: YOLO_CONFIDENCE
+        value: "0.25"
+
+    # To keep data/*.json across deploys/recreates, uncomment the disk below and
+    # mount it at /opt/render/project/src/data (the app's working directory):
+    #
+    # disk:
+    #   name: rouo-data
+    #   mountPath: /opt/render/project/src/data
+    #   sizeGB: 1

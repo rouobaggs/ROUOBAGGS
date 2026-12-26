@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import type { Product } from "@/lib/catalog";
 import type { Seller } from "@/lib/admin/types";
+import ImageUploader from "@/components/admin/ImageUploader";
 import {
   Badge,
   Card,
@@ -588,8 +589,18 @@ export default function Sellers() {
           <Field label="Stock">
             <input className="adm-input" type="number" value={productForm.stock} onChange={event => setProductForm({ ...productForm, stock: event.target.value })} />
           </Field>
-          <Field label="Image URL" span>
-            <input className="adm-input" value={productForm.image} onChange={event => setProductForm({ ...productForm, image: event.target.value })} />
+          <Field label="Product photo" span hint="Upload from this device; it is stored in Supabase Storage.">
+            <ImageUploader
+              value={productForm.image ? [productForm.image] : []}
+              onChange={next => setProductForm({ ...productForm, image: next[0] || "" })}
+              folder="products"
+              maxFiles={1}
+              label="product photo"
+              notify={(message, tone) => {
+                if (tone === "error") setProductError(message);
+                else setNotice(message);
+              }}
+            />
           </Field>
         </div>
       </Modal>

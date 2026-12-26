@@ -2,6 +2,8 @@
 // data/ JSON store through lib/admin/store.ts and must stay out of client-only
 // modules so API routes and server pages can import it safely.
 
+import type { SaleBanner } from "@/lib/sale-banner";
+
 export type AdminRole = "OWNER" | "MANAGER" | "SUPPORT";
 
 export type Permission =
@@ -80,14 +82,31 @@ export type Banner = {
   id: string;
   title: string;
   subtitle: string;
+  eyebrow?: string;
   image: string;
   href: string;
   active: boolean;
 };
 
+export type InstagramSettings = {
+  title: string;
+  handle: string;
+  caption: string;
+  images: string[];
+};
+
+// Homepage sale banner (rendered directly below the hero while active). The
+// model, palette themes and generators live in lib/sale-banner.ts.
+export type { SaleBanner, SaleBannerLayout, SaleBannerSource, SaleBannerTheme } from "@/lib/sale-banner";
+
 export type SiteSettings = {
   announcement: string;
+  // Brand logo (empty falls back to the ROUO wordmark).
+  logo: string;
   banners: Banner[];
+  sideBanners: Banner[];
+  instagram: InstagramSettings;
+  saleBanner: SaleBanner;
   about: string;
   contact: { email: string; phone: string; address: string; hours: string };
   footer: { tagline: string; instagram: string };
